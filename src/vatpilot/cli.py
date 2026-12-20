@@ -1,0 +1,135 @@
+"""vatpilot: resin print preparation, made to be driven by an agent.
+
+  vatpilot prepare <part.stl> <project.3mf> [--hollow] [--orient supports|quality|height|none]
+  vatpilot holes map <project.3mf> <map.png>
+  vatpilot holes drill <project.3mf> <drilled.3mf> --length <mm> --at x,y [--at x,y ...]
+  vatpilot slice <part.stl|project.3mf> <output.goo|output.ctb> [--hollow] [--orient ...]
+                 [--medium-tips x,y,z,radius ...]
+
+Every command accepts --printer, --supports and --resin (a name in profiles/, or a .ini file).
+`slice` writes next to its output the STL of the part with its supports, a contact sheet of the supports, the
+sections of the drain holes and a JSON report (<output>-report.json) that lists what to check.
+"""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from vatpilot import holes, slicing
+from vatpilot.tools import Profiles, ToolError
+
+
+def _point(text: str) -> tuple[float, float]:
+    values = text.split(",")
+    if len(values) != 2:
+        raise argparse.ArgumentTypeError(f"expected x,y: {text}")
+    return float(values[0]), float(values[1])
+
+
+def _zone(text: str) -> str:
+    values = text.split(",")
+    if len(values) != 4 or float(values[3]) <= 0:
+        raise argparse.ArgumentTypeError(f"expected x,y,z,radius: {text}")
+    return text
+
+
+def _parser() -> argparse.ArgumentParser:
+    defaults = Profiles()
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--printer", default=defaults.printer, help="name in profiles/printer, or a .ini file")
+    common.add_argument("--supports", default=defaults.supports, help="name in profiles/supports, or a .ini file")
+    common.add_argument("--resin", default=defaults.resin, help="name in profiles/resin, or a .ini file")
+
+    parser = argparse.ArgumentParser(prog="vatpilot", description=__doc__.split("\n")[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    prepare = commands.add_parser("prepare", parents=[common], help="simplify, orient, write a project")
+    prepare.add_argument("part", type=Path)
+    prepare.add_argument("project", type=Path)
+    prepare.add_argument("--hollow", action="store_true", help="the part will be hollowed: add drain holes next")
+    prepare.add_argument("--orient", default="supports", choices=["supports", "quality", "height", "none"])
+
+    hole = commands.add_parser("holes", help="drain holes of a hollowed part")
+    hole_commands = hole.add_subparsers(dest="holes_command", required=True)
+    hole_map = hole_commands.add_parser("map", help="draw the underside of the part, to choose where to drill")
+    hole_map.add_argument("project", type=Path)
+    hole_map.add_argument("map", type=Path)
+    hole_drill = hole_commands.add_parser("drill", help="write vertical Ø3 holes entering from below")
+    hole_drill.add_argument("project", type=Path)
+    hole_drill.add_argument("drilled", type=Path)
+    hole_drill.add_argument("--length", type=float, required=True, help="mm from the surface")
+    hole_drill.add_argument(
+        "--at",
+        type=_point,
+        action="append",
+        required=True,
+        help="x,y in the map frame; write --at=-4.5,2 when x is negative",
+    )
+
+    slice_ = commands.add_parser("slice", parents=[common], help="supports, slicing, pictures and checks")
+    slice_.add_argument("source", type=Path, help="a .stl, or a .3mf from prepare")
+    slice_.add_argument("output", type=Path, help=".goo or .ctb")
+    slice_.add_argument("--hollow", action="store_true", help="hollow a part without drain holes")
+    slice_.add_argument(
+        "--orient",
+        default="supports",
+        choices=["supports", "quality", "height", "none"],
+        help="orientation of a .stl (a .3mf keeps the orientation of its project)",
+    )
+    slice_.add_argument(
+        "--medium-tips",
+        type=_zone,
+        action="append",
+        default=[],
+        help="x,y,z,radius in the object frame: Ø0.8 tips instead of the profile ones",
+    )
+    return parser
+
+
+def _profiles(arguments: argparse.Namespace) -> Profiles:
+    return Profiles(printer=arguments.printer, supports=arguments.supports, resin=arguments.resin)
+
+
+def _run(arguments: argparse.Namespace) -> None:
+    if arguments.command == "prepare":
+        slicing.prepare(
+            arguments.part.resolve(),
+            arguments.project.resolve(),
+            _profiles(arguments),
+            arguments.hollow,
+            arguments.orient,
+        )
+        print(f"project: {arguments.project}")
+        return
+    if arguments.command == "holes" and arguments.holes_command == "map":
+        holes.draw_map(arguments.project, arguments.map)
+        print(f"map: {arguments.map}")
+        return
+    if arguments.command == "holes":
+        drilled = holes.drill(arguments.project, arguments.drilled, arguments.length, arguments.at)
+        print(json.dumps(drilled))
+        return
+    request = slicing.SliceRequest(
+        source=arguments.source.resolve(),
+        output=arguments.output.resolve(),
+        profiles=_profiles(arguments),
+        hollow=arguments.hollow,
+        medium_tips=arguments.medium_tips,
+        orientation=arguments.orient,
+    )
+    print(slicing.summary(slicing.slice_part(request)))
+
+
+def main(argv: list[str] | None = None) -> int:
+    arguments = _parser().parse_args(argv)
+    try:
+        _run(arguments)
+    except (ToolError, holes.HoleError, ValueError) as error:
+        print(f"vatpilot: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,13 @@
+diff --git a/src/libslic3r/SLA/SupportTreeBuilder.hpp b/src/libslic3r/SLA/SupportTreeBuilder.hpp
+index 5080b93..62757f5 100644
+--- a/src/libslic3r/SLA/SupportTreeBuilder.hpp
++++ b/src/libslic3r/SLA/SupportTreeBuilder.hpp
+@@ -172,7 +172,7 @@ public:
+     {
+         std::lock_guard<Mutex> lk(m_mutex);
+         m_anchors.emplace_back(std::forward<Args>(args)...);
+-        m_anchors.back().id = long(m_anchors.size() - 1);
++        m_anchors.back().id = long(m_anchors.size() - 1);
+         m_meshcache_valid = false;
+         return m_anchors.back();
+     }
