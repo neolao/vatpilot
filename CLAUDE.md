@@ -6,10 +6,12 @@ comments, messages, documentation, commits.
 ## Layout
 
 ```
-slicer/                C++ vatpilot-slicer, linked to libslic3r (PrusaSlicer 2.9.8)
+slicer/                C++ vatpilot-slicer, linked to libslic3r (PrusaSlicer)
   main.cpp             orientation, simplification, support point corrections, STL export, JSON report
   build.sh             fetches PrusaSlicer, applies patches/, builds and installs ~/.local/bin/vatpilot-slicer
   patches/             patches to libslic3r, each explained in docs/prusaslicer-fixes.md
+  prusaslicer-version  the PrusaSlicer tag vatpilot is built on
+  check-upstream.sh    checks the patches against a PrusaSlicer tag, without building
 src/vatpilot/
   cli.py               vatpilot prepare | holes map | holes drill | slice
   slicing.py           the slicing chain and the JSON report
@@ -21,7 +23,8 @@ src/vatpilot/
   tools.py             external programs and bundled profiles
 profiles/              printer, supports and resin profiles (PrusaSlicer .ini)
 .claude/skills/vatpilot/  how an agent drives vatpilot (skill)
-docs/prusaslicer-fixes.md   every PrusaSlicer defect found, its cause, its fix
+docs/prusaslicer-fixes.md   every PrusaSlicer defect found, its cause, its fix, how to move to a new version
+.github/workflows/     prusaslicer-upstream: weekly patch check, issue for a new PrusaSlicer version
 tests/                 pytest; `slow` marks the tests that run the whole chain
 ```
 
@@ -35,4 +38,7 @@ tests/                 pytest; `slow` marks the tests that run the whole chain
   every time is not presented as its regression test.
 - Tests: `uv run pytest -m "not slow"` while working, `uv run pytest` before a commit that touches the chain.
   Lint: `uv run ruff check . && uv run ruff format --check .`
-- After changing `slicer/`, rebuild with `slicer/build.sh`.
+- After changing `slicer/`, rebuild with `slicer/build.sh`. A patch is made with `git diff` in the PrusaSlicer
+  sources, never written by hand, and `slicer/check-upstream.sh $(cat slicer/prusaslicer-version)` must pass.
+- An issue "PrusaSlicer <tag> is out" is handled with "Moving to another PrusaSlicer version" in
+  `docs/prusaslicer-fixes.md`.

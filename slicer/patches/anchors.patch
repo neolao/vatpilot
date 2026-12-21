@@ -6,7 +6,7 @@ index 5080b93..62757f5 100644
      {
          std::lock_guard<Mutex> lk(m_mutex);
          m_anchors.emplace_back(std::forward<Args>(args)...);
--        m_anchors.back().id = long(m_anchors.size() - 1);
+-        m_anchors.back().id = long(m_junctions.size() - 1);
 +        m_anchors.back().id = long(m_anchors.size() - 1);
          m_meshcache_valid = false;
          return m_anchors.back();

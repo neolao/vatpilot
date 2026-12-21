@@ -64,7 +64,7 @@ part centred on its bounding box, the frame of `holes map`, `holes drill` and `-
 ## Install
 
 - Python 3.12 and [uv](https://docs.astral.sh/uv/): `uv sync`, then `uv run vatpilot ...`.
-- `vatpilot-slicer`: `slicer/build.sh` (PrusaSlicer 2.9.8 sources and dependencies in `~/.local/src`, about 3 hours
+- `vatpilot-slicer`: `slicer/build.sh` (PrusaSlicer sources, at the tag of `slicer/prusaslicer-version`, and dependencies in `~/.local/src`, about 3 hours
   the first time, a quarter of an hour afterwards; tools listed at the top of the script).
 - UVtools: `UVtoolsCmd` in the `PATH`, in `~/.local/opt/uvtools`, or set `VATPILOT_UVTOOLS`.
 - Blender, for the pictures: `blender` in the `PATH`, or set `VATPILOT_BLENDER`.

@@ -118,9 +118,20 @@ git -C ~/.local/src/PrusaSlicer diff <file> > slicer/patches/<name>.patch
 
 ## Moving to another PrusaSlicer version
 
-Before building another version than 2.9.8 (`PRUSASLICER_VERSION=version_x.y.z slicer/build.sh`, on a fresh clone):
-- read each patch again. If it no longer applies, `git apply` fails and `build.sh` stops. If it was fixed upstream,
-  remove it;
-- run the whole test suite, slow tests included (`uv run pytest`).
+The version vatpilot is built on is in `slicer/prusaslicer-version`. Every Monday, the GitHub workflow
+`prusaslicer-upstream` checks that the patches apply to it, and opens an issue "PrusaSlicer <tag> is out" when a newer
+stable version exists. The issue says, for each patch, whether it still applies, is already in PrusaSlicer (fixed
+upstream) or no longer applies. The same check runs locally without building anything:
+`slicer/check-upstream.sh <tag>`.
+
+To move to the new version, on this machine:
+1. read the patches that no longer apply against the new code, and fix them or the workarounds of `main.cpp`; remove
+   the patches fixed upstream, and their section here;
+2. write the new tag in `slicer/prusaslicer-version`;
+3. move the old sources aside (`mv ~/.local/src/PrusaSlicer ~/.local/src/PrusaSlicer-old`), then run
+   `slicer/build.sh`: a fresh clone, about 3 hours with the dependencies;
+4. run the whole test suite, slow tests included (`uv run pytest`), and slice a real part to compare its report with
+   the previous one;
+5. commit, and close the issue.
 
 None of these defects has been reported to Prusa Research by this project; whether others did was not checked.

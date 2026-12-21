@@ -1,0 +1,51 @@
+# Weekly: the patches must apply to the PrusaSlicer version vatpilot is built on, and a newer stable PrusaSlicer
+# opens an issue that says whether each patch still applies to it. Building and the slow tests stay local
+# (docs/prusaslicer-fixes.md, "Moving to another PrusaSlicer version").
+name: PrusaSlicer upstream
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+  push:
+    paths:
+      - slicer/patches/**
+      - slicer/prusaslicer-version
+      - slicer/check-upstream.sh
+      - .github/workflows/prusaslicer-upstream.yml
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Patches against the pinned version
+        run: slicer/check-upstream.sh "$(cat slicer/prusaslicer-version)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Issue for a newer stable version
+        if: github.event_name != 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest=$(slicer/check-upstream.sh --latest)
+          pinned=$(cat slicer/prusaslicer-version)
+          if [ "$latest" = "$pinned" ]; then
+            echo "PrusaSlicer $pinned is the latest stable version." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          title="PrusaSlicer $latest is out"
+          existing=$(gh issue list --state all --search "\"$title\" in:title" --json number --jq length)
+          if [ "$existing" != "0" ]; then
+            echo "An issue already exists: $title" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          status=0
+          slicer/check-upstream.sh "$latest" > report.md || status=$?
+          gh issue create --title "$title" --body-file report.md
+          cat report.md >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
