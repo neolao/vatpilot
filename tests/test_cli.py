@@ -52,3 +52,10 @@ def test_clear_orientation_without_a_zone_is_refused(tmp_path, capsys):
 
     assert code == 1
     assert "keep-clear" in capsys.readouterr().err
+
+
+def test_few_supports_zones_without_clear_orientation_are_refused(tmp_path, capsys):
+    code = main(["slice", "part.stl", str(tmp_path / "out.goo"), "--few-supports", "0,0,0,1"])
+
+    assert code == 1
+    assert "steer --orient clear only" in capsys.readouterr().err

@@ -18,7 +18,8 @@ src/vatpilot/
   consistency.py       STL versus layers: what the layers miss
   uvtools.py           UVtools properties and issues, pixels to mm
   holes.py             drain holes in a .3mf, map, sections along their axes
-  orientation.py       --orient clear: the up direction that keeps the keep-clear zones free of supports
+  orientation.py       --orient clear: the up direction that keeps the keep-clear zones free of supports, then the
+                       few-supports zones as free as it can
   pictures.py          Blender views, contact sheets (supports, zones), printer thumbnail
   blender/render.py    runs inside Blender: the part and its supports
   blender/zones.py     runs inside Blender: the part and its zones (vatpilot zones)

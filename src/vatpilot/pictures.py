@@ -22,6 +22,7 @@ ZONE_VIEWS = [
     ("below", "Below (-z)"),
 ]
 KEEP_CLEAR_COLOUR = "0.9,0.1,0.1"
+FEW_SUPPORTS_COLOUR = "0.1,0.75,0.2"
 MEDIUM_TIPS_COLOUR = "0.2,0.4,0.95"
 VIEWS = [("front", "Front"), ("side", "Side"), ("back", "Back"), ("below", "Below (3/4)")]
 FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
@@ -75,8 +76,10 @@ def _in_object_frame(part: Path) -> trimesh.Trimesh:
     return object_frame(trimesh.load(part, force="mesh"))
 
 
-def draw_zones(part: Path, picture: Path, keep_clear: list[str], medium_tips: list[str]) -> None:
-    """The part in the object frame, keep-clear zones in red and medium-tip zones in blue, from six sides."""
+def draw_zones(
+    part: Path, picture: Path, keep_clear: list[str], few_supports: list[str], medium_tips: list[str]
+) -> None:
+    """The part in the object frame, keep-clear zones in red, few-supports in green, medium tips in blue, six sides."""
     mesh = _in_object_frame(part)
     with tempfile.TemporaryDirectory(prefix=".vatpilot.", dir=picture.parent) as directory:
         work = Path(directory)
@@ -84,6 +87,7 @@ def draw_zones(part: Path, picture: Path, keep_clear: list[str], medium_tips: li
         command = [blender(), "-b", "--python", str(ZONES_SCRIPT), "--", str(work / "view"), str(work / "part.stl")]
         for name, zones, colour in (
             ("clear", keep_clear, KEEP_CLEAR_COLOUR),
+            ("few", few_supports, FEW_SUPPORTS_COLOUR),
             ("medium", medium_tips, MEDIUM_TIPS_COLOUR),
         ):
             if zones:
@@ -92,15 +96,16 @@ def draw_zones(part: Path, picture: Path, keep_clear: list[str], medium_tips: li
         run(command, quiet=True)
         images = [Image.open(work / f"view-{name}.png").convert("RGB") for name, _ in ZONE_VIEWS]
     width, height = images[0].size
-    sheet = Image.new("RGB", (3 * width, 2 * height + 60), "white")
+    header = 100
+    sheet = Image.new("RGB", (3 * width, 2 * height + header), "white")
     drawing = ImageDraw.Draw(sheet)
     font = _font(30)
     for rank, (image, (_, caption)) in enumerate(zip(images, ZONE_VIEWS, strict=True)):
         x = (rank % 3) * width
-        y = (rank // 3) * height + 60
+        y = (rank // 3) * height + header
         sheet.paste(image, (x, y))
         drawing.text((x + 15, y + 10), caption, fill="black", font=font)
-    title = f"{part.stem} — object frame; red: keep clear of supports, blue: medium tips"
+    title = f"{part.stem}, object frame\nred: keep clear of supports, green: few supports, blue: medium tips"
     drawing.text((15, 12), title, fill="black", font=font)
     sheet.save(picture)
 

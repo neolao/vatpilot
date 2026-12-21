@@ -29,6 +29,7 @@ class SliceRequest:
     hollow: bool = False
     medium_tips: list[str] = field(default_factory=list)
     keep_clear: list[str] = field(default_factory=list)
+    few_supports: list[str] = field(default_factory=list)
     orientation: str = "supports"
 
 
@@ -43,27 +44,42 @@ def outputs(output: Path) -> dict[str, Path]:
     }
 
 
-def resolve_orientation(source: Path, orientation: str, keep_clear: list[str]) -> tuple[str, dict]:
+def resolve_orientation(
+    source: Path, orientation: str, keep_clear: list[str], few_supports: list[str]
+) -> tuple[str, dict]:
     """The --orient value of vatpilot-slicer, and what to report: for `clear`, the direction chosen."""
+    if orientation != "clear" and few_supports:
+        raise ValueError("--few-supports zones steer --orient clear only")
     if orientation != "clear":
         return orientation, {"requested": orientation}
     if source.suffix == ".3mf":
         raise ValueError("a .3mf keeps the orientation of its project: --orient clear applies to a .stl")
-    choice = clear_up(object_frame(trimesh.load(source, force="mesh")), [Zone.parse(zone) for zone in keep_clear])
+    choice = clear_up(
+        object_frame(trimesh.load(source, force="mesh")),
+        [Zone.parse(zone) for zone in keep_clear],
+        [Zone.parse(zone) for zone in few_supports],
+    )
     chosen = {
         "requested": "clear",
         "up_in_object_frame": [round(float(value), 4) for value in choice.up],
-        "downward_in_keep_clear_zones_mm2": choice.downward_in_zones_mm2,
+        "downward_in_keep_clear_zones_mm2": choice.downward_in_keep_clear_mm2,
+        "downward_in_few_supports_zones_mm2": choice.downward_in_few_supports_mm2,
         "downward_mm2": choice.downward_mm2,
     }
     return choice.orientation(), chosen
 
 
 def prepare(
-    source: Path, project: Path, profiles: Profiles, hollow: bool, orientation: str, keep_clear: list[str]
+    source: Path,
+    project: Path,
+    profiles: Profiles,
+    hollow: bool,
+    orientation: str,
+    keep_clear: list[str],
+    few_supports: list[str],
 ) -> dict:
     """Writes the project; returns the orientation to report."""
-    slicer_orientation, chosen = resolve_orientation(source, orientation, keep_clear)
+    slicer_orientation, chosen = resolve_orientation(source, orientation, keep_clear, few_supports)
     command = [slicer(), *profiles.arguments(), "--orient", slicer_orientation, "--project", str(project)]
     if hollow:
         command.append("--hollow")
@@ -79,7 +95,9 @@ def slice_part(request: SliceRequest) -> dict:
     if request.source.suffix == ".3mf":
         hole_count = len(holes.read_holes(request.source))
     hollow = request.hollow or hole_count > 0
-    slicer_orientation, chosen = resolve_orientation(request.source, request.orientation, request.keep_clear)
+    slicer_orientation, chosen = resolve_orientation(
+        request.source, request.orientation, request.keep_clear, request.few_supports
+    )
 
     with tempfile.TemporaryDirectory(prefix=".vatpilot.", dir=request.output.parent) as directory:
         work = Path(directory)

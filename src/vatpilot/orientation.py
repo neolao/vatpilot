@@ -1,7 +1,7 @@
 """Orientation that keeps the keep-clear zones free of supports (`--orient clear`).
 
 Supports land on the faces that look down. Among directions spread over the sphere, the one chosen to face the film
-(up) leaves the least downward area inside the keep-clear zones, then the least downward area in all.
+(up) leaves the least downward area inside the keep-clear zones, then inside the few-supports zones, then in all.
 """
 
 from dataclasses import dataclass
@@ -35,7 +35,8 @@ class Zone:
 @dataclass(frozen=True)
 class Choice:
     up: np.ndarray
-    downward_in_zones_mm2: float
+    downward_in_keep_clear_mm2: float
+    downward_in_few_supports_mm2: float
     downward_mm2: float
 
     def orientation(self) -> str:
@@ -58,30 +59,43 @@ def in_zones(points: np.ndarray, zones: list[Zone]) -> np.ndarray:
     return inside
 
 
-def downward_areas(mesh: trimesh.Trimesh, zones: list[Zone], ups: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """For each up direction: the downward area in the zones, and in all (mm²)."""
+def downward_areas(
+    mesh: trimesh.Trimesh, zone_sets: list[list[Zone]], ups: np.ndarray
+) -> tuple[list[np.ndarray], np.ndarray]:
+    """For each up direction: the downward area in each set of zones, and in all (mm²)."""
     mesh = mesh.subdivide_to_size(MAX_EDGE_MM)
     normals = mesh.face_normals.astype(np.float32)
     areas = mesh.area_faces.astype(np.float32)
-    zoned = in_zones(mesh.triangles_center, zones)
-    in_zone_areas = []
+    zoned = [in_zones(mesh.triangles_center, zones) for zones in zone_sets]
+    in_zone_areas = [[] for _ in zone_sets]
     total_areas = []
     for start in range(0, len(ups), CHUNK):
         down = normals @ ups[start : start + CHUNK].T.astype(np.float32) < DOWNWARD
         total_areas.append(areas @ down)
-        in_zone_areas.append(areas[zoned] @ down[zoned])
-    return np.concatenate(in_zone_areas), np.concatenate(total_areas)
+        for found, inside in zip(in_zone_areas, zoned, strict=True):
+            found.append(areas[inside] @ down[inside])
+    return [np.concatenate(found) for found in in_zone_areas], np.concatenate(total_areas)
 
 
-def clear_up(mesh: trimesh.Trimesh, zones: list[Zone]) -> Choice:
+def _least(areas: np.ndarray, candidates: np.ndarray) -> np.ndarray:
+    """The candidates whose area exceeds the least one by less than the tolerance."""
+    return candidates[areas[candidates] <= areas[candidates].min() + ZONE_TOLERANCE_MM2]
+
+
+def clear_up(mesh: trimesh.Trimesh, keep_clear: list[Zone], few_supports: list[Zone]) -> Choice:
     """The up direction, in the frame of the mesh, that best keeps the zones free of supports."""
-    if not zones:
-        raise ValueError("--orient clear needs at least one --keep-clear zone")
+    if not keep_clear and not few_supports:
+        raise ValueError("--orient clear needs at least one --keep-clear or --few-supports zone")
     ups = spread_directions()
-    in_zone_areas, total_areas = downward_areas(mesh, zones, ups)
-    clear_enough = in_zone_areas <= in_zone_areas.min() + ZONE_TOLERANCE_MM2
-    best = np.flatnonzero(clear_enough)[np.argmin(total_areas[clear_enough])]
-    return Choice(ups[best], round(float(in_zone_areas[best]), 1), round(float(total_areas[best]), 1))
+    (clear_areas, few_areas), total_areas = downward_areas(mesh, [keep_clear, few_supports], ups)
+    candidates = _least(few_areas, _least(clear_areas, np.arange(len(ups))))
+    best = candidates[np.argmin(total_areas[candidates])]
+    return Choice(
+        ups[best],
+        round(float(clear_areas[best]), 1),
+        round(float(few_areas[best]), 1),
+        round(float(total_areas[best]), 1),
+    )
 
 
 def object_frame(mesh: trimesh.Trimesh) -> trimesh.Trimesh:

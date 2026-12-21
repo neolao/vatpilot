@@ -43,9 +43,13 @@ Zones are spheres `x,y,z,radius` of the object frame (the part centred on its bo
 - `--keep-clear`: faces that must bear no support mark (a face, the eyes). `--orient clear` turns up the direction
   that leaves the least downward area in these zones, then in all; `slice` removes any support point left there,
   unless it holds an island;
+- `--few-supports`: thin details that should get as few supports as possible (leaves, a feather). They steer
+  `--orient clear` only, after the keep-clear zones: among the directions that keep those clear, it takes the one
+  that leaves the least downward area here. No support point is removed from them;
 - `--medium-tips`: Ø0.8 mm tips instead of the profile ones, where suction pulls hardest.
 
-`vatpilot zones` draws the part with its zones from six sides (red: keep clear, blue: medium tips), to check them
+`vatpilot zones` draws the part with its zones from six sides (red: keep clear, green: few supports, blue: medium
+tips), to check them
 before slicing. Other `slice` options: `--orient supports|quality|height|none|up:x,y,z` for a `.stl` (`up:x,y,z`: this
 direction of the object frame faces the film); `--hollow` for a part without drain holes. Every command takes `--printer`, `--supports`, `--resin`: a profile name from
 `profiles/`, or the path of a `.ini` file.
@@ -61,7 +65,7 @@ Next to `out/part.goo`, `slice` writes:
 | Key | Content |
 |---|---|
 | `print` | layers, height, resin (ml), print time, bottom layers, exposures |
-| `orientation` | the orientation requested; for `clear`, the up direction chosen and the downward areas (mm²) |
+| `orientation` | the orientation requested; for `clear`, the up direction chosen and the downward areas (mm²): in the keep-clear zones, in the few-supports zones, in all |
 | `slicer.support_points` | points placed by PrusaSlicer, removed from cavities and from keep-clear zones, added under islands, medium tips; points kept in a keep-clear zone because they hold an island |
 | `slicer.abandoned_points` | support points PrusaSlicer could not connect: the part starts in mid-air there |
 | `slicer.warnings` | PrusaSlicer warnings (drilling failed...) |

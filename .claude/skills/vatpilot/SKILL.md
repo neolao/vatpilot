@@ -13,16 +13,19 @@ scratch folder, then copy what the user asked for where they want it.
 Before any support is generated, ask the user two things, and settle them on a picture:
 - **faces to keep clear of supports**: a support leaves a mark where it touches, so faces people look at (a face,
   the eyes) get none. These become `--keep-clear x,y,z,radius` zones;
+- **details that should get as few supports as possible**: thin parts that a support would mark or break (leaves
+  on a head). These become `--few-supports x,y,z,radius` zones;
 - **where to put medium tips** (see "Stronger tips" below): `--medium-tips x,y,z,radius` zones.
 
 Zones are spheres in the object frame (the part centred on its bounding box). Find their place from the geometry
 (a sphere fitted to a head, the bumps of the eyes), then draw them:
 
 ```
-vatpilot zones <part.stl|project.3mf> <out>/zones.png --keep-clear x,y,z,r ... --medium-tips x,y,z,r ...
+vatpilot zones <part.stl|project.3mf> <out>/zones.png --keep-clear x,y,z,r ... --few-supports x,y,z,r ... \
+  --medium-tips x,y,z,r ...
 ```
 
-Red spheres are kept clear, blue ones get medium tips, from six sides. Send the picture and wait for the user to
+Red spheres are kept clear, green ones get as few supports as possible, blue ones get medium tips, from six sides. Send the picture and wait for the user to
 confirm before slicing. To follow a curved face, centre the sphere inside the part (on a head: a few mm behind the
 face, radius a little larger than the head's) rather than on the surface, so it does not reach the arms or objects
 in front of it.
@@ -30,6 +33,11 @@ in front of it.
 With keep-clear zones, orient with `--orient clear`: the up direction that leaves the least downward area in the
 zones, then in all (`orientation` in the report). Pass the same `--keep-clear` zones to `slice`: a support point
 PrusaSlicer still puts there is removed, unless it holds an island (`kept_in_keep_clear_zones` in the report).
+With few-supports zones, `--orient clear` then takes, among the directions that keep the keep-clear zones clear,
+the one that leaves the least downward area in the few-supports zones (`downward_in_few_supports_zones_mm2`). These
+zones only steer the orientation: no point is removed there, since a thin detail hanging down needs its tips.
+Before slicing, compare the downward area in these zones with the orientation they would get without them, and
+tell the user what it costs elsewhere (total downward area, the medium-tip zones now looking down).
 `--orient up:x,y,z` sets the up direction by hand.
 
 A hollowed part has its drain holes underneath. If the zone to keep clear looks the same way as the underside (a
@@ -39,7 +47,7 @@ suction cup: prefer a solid part, and say so to the user.
 ## Solid part
 
 ```
-vatpilot slice <part.stl> <out>/<name>.goo [--orient clear --keep-clear ...] [--medium-tips ...]
+vatpilot slice <part.stl> <out>/<name>.goo [--orient clear --keep-clear ... --few-supports ...] [--medium-tips ...]
 ```
 
 ## Hollowed part

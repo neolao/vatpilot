@@ -1,15 +1,18 @@
 """vatpilot: resin print preparation, made to be driven by an agent.
 
-  vatpilot zones <part.stl|project.3mf> <picture.png> [--keep-clear x,y,z,radius ...] [--medium-tips ...]
+  vatpilot zones <part.stl|project.3mf> <picture.png> [--keep-clear x,y,z,radius ...] [--few-supports ...]
+                 [--medium-tips ...]
   vatpilot prepare <part.stl> <project.3mf> [--hollow] [--orient ORIENTATION] [--keep-clear x,y,z,radius ...]
+                   [--few-supports x,y,z,radius ...]
   vatpilot holes map <project.3mf> <map.png>
   vatpilot holes drill <project.3mf> <drilled.3mf> --length <mm> --at x,y [--at x,y ...]
   vatpilot slice <part.stl|project.3mf> <output.goo|output.ctb> [--hollow] [--orient ORIENTATION]
-                 [--medium-tips x,y,z,radius ...] [--keep-clear x,y,z,radius ...]
+                 [--medium-tips x,y,z,radius ...] [--keep-clear x,y,z,radius ...] [--few-supports ...]
 
 ORIENTATION: supports (fewest supports, default), quality, height, none, clear (keeps the --keep-clear zones free
-of supports) or up:x,y,z (this direction of the object frame faces the film). Zones are in the object frame: the
-part centred on its bounding box, as `vatpilot zones` and `vatpilot holes map` draw it.
+of supports, then the --few-supports zones as free as it can) or up:x,y,z (this direction of the object frame
+faces the film). Zones are in the object frame: the part centred on its bounding box, as `vatpilot zones` and
+`vatpilot holes map` draw it.
 
 Every command accepts --printer, --supports and --resin (a name in profiles/, or a .ini file).
 `slice` writes next to its output the STL of the part with its supports, a contact sheet of the supports, the
@@ -63,6 +66,16 @@ def _zones(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _few_supports(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--few-supports",
+        type=_zone,
+        action="append",
+        default=[],
+        help="x,y,z,radius in the object frame: --orient clear turns it to get as few supports as it can",
+    )
+
+
 def _medium_tips(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--medium-tips",
@@ -94,11 +107,13 @@ def _parser() -> argparse.ArgumentParser:
     prepare.add_argument("--hollow", action="store_true", help="the part will be hollowed: add drain holes next")
     prepare.add_argument("--orient", default="supports", type=_orientation, help="see ORIENTATION above")
     _zones(prepare)
+    _few_supports(prepare)
 
     zones = commands.add_parser("zones", help="draw the part with its zones, to check them before slicing")
     zones.add_argument("part", type=Path, help="a .stl, or a .3mf from prepare")
     zones.add_argument("picture", type=Path)
     _zones(zones)
+    _few_supports(zones)
     _medium_tips(zones)
 
     hole = commands.add_parser("holes", help="drain holes of a hollowed part")
@@ -130,6 +145,7 @@ def _parser() -> argparse.ArgumentParser:
     )
     _medium_tips(slice_)
     _zones(slice_)
+    _few_supports(slice_)
     return parser
 
 
@@ -146,11 +162,14 @@ def _run(arguments: argparse.Namespace) -> None:
             arguments.hollow,
             arguments.orient,
             arguments.keep_clear,
+            arguments.few_supports,
         )
         print(f"project: {arguments.project}")
         return
     if arguments.command == "zones":
-        pictures.draw_zones(arguments.part, arguments.picture, arguments.keep_clear, arguments.medium_tips)
+        pictures.draw_zones(
+            arguments.part, arguments.picture, arguments.keep_clear, arguments.few_supports, arguments.medium_tips
+        )
         print(f"zones: {arguments.picture}")
         return
     if arguments.command == "holes" and arguments.holes_command == "map":
@@ -168,6 +187,7 @@ def _run(arguments: argparse.Namespace) -> None:
         hollow=arguments.hollow,
         medium_tips=arguments.medium_tips,
         keep_clear=arguments.keep_clear,
+        few_supports=arguments.few_supports,
         orientation=arguments.orient,
     )
     print(slicing.summary(slicing.slice_part(request)))
