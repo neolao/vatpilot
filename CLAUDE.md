@@ -13,13 +13,15 @@ slicer/                C++ vatpilot-slicer, linked to libslic3r (PrusaSlicer)
   prusaslicer-version  the PrusaSlicer tag vatpilot is built on
   check-upstream.sh    checks the patches against a PrusaSlicer tag, without building
 src/vatpilot/
-  cli.py               vatpilot prepare | holes map | holes drill | slice
+  cli.py               vatpilot zones | prepare | holes map | holes drill | slice
   slicing.py           the slicing chain and the JSON report
   consistency.py       STL versus layers: what the layers miss
   uvtools.py           UVtools properties and issues, pixels to mm
   holes.py             drain holes in a .3mf, map, sections along their axes
-  pictures.py          Blender views, contact sheet, printer thumbnail
-  blender/render.py    runs inside Blender
+  orientation.py       --orient clear: the up direction that keeps the keep-clear zones free of supports
+  pictures.py          Blender views, contact sheets (supports, zones), printer thumbnail
+  blender/render.py    runs inside Blender: the part and its supports
+  blender/zones.py     runs inside Blender: the part and its zones (vatpilot zones)
   tools.py             external programs and bundled profiles
 profiles/              printer, supports and resin profiles (PrusaSlicer .ini)
 .claude/skills/vatpilot/  how an agent drives vatpilot (skill)

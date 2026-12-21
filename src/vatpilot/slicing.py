@@ -6,7 +6,10 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import trimesh
+
 from vatpilot import consistency, holes, pictures, uvtools
+from vatpilot.orientation import Zone, clear_up, object_frame
 from vatpilot.tools import Profiles, run, slicer
 
 FORMATS = {".goo": "goo", ".ctb": "CTBEncryptedFile"}
@@ -25,6 +28,7 @@ class SliceRequest:
     profiles: Profiles = field(default_factory=Profiles)
     hollow: bool = False
     medium_tips: list[str] = field(default_factory=list)
+    keep_clear: list[str] = field(default_factory=list)
     orientation: str = "supports"
 
 
@@ -39,11 +43,32 @@ def outputs(output: Path) -> dict[str, Path]:
     }
 
 
-def prepare(source: Path, project: Path, profiles: Profiles, hollow: bool, orientation: str) -> None:
-    command = [slicer(), *profiles.arguments(), "--orient", orientation, "--project", str(project)]
+def resolve_orientation(source: Path, orientation: str, keep_clear: list[str]) -> tuple[str, dict]:
+    """The --orient value of vatpilot-slicer, and what to report: for `clear`, the direction chosen."""
+    if orientation != "clear":
+        return orientation, {"requested": orientation}
+    if source.suffix == ".3mf":
+        raise ValueError("a .3mf keeps the orientation of its project: --orient clear applies to a .stl")
+    choice = clear_up(object_frame(trimesh.load(source, force="mesh")), [Zone.parse(zone) for zone in keep_clear])
+    chosen = {
+        "requested": "clear",
+        "up_in_object_frame": [round(float(value), 4) for value in choice.up],
+        "downward_in_keep_clear_zones_mm2": choice.downward_in_zones_mm2,
+        "downward_mm2": choice.downward_mm2,
+    }
+    return choice.orientation(), chosen
+
+
+def prepare(
+    source: Path, project: Path, profiles: Profiles, hollow: bool, orientation: str, keep_clear: list[str]
+) -> dict:
+    """Writes the project; returns the orientation to report."""
+    slicer_orientation, chosen = resolve_orientation(source, orientation, keep_clear)
+    command = [slicer(), *profiles.arguments(), "--orient", slicer_orientation, "--project", str(project)]
     if hollow:
         command.append("--hollow")
     run([*command, str(source)])
+    return chosen
 
 
 def slice_part(request: SliceRequest) -> dict:
@@ -54,16 +79,19 @@ def slice_part(request: SliceRequest) -> dict:
     if request.source.suffix == ".3mf":
         hole_count = len(holes.read_holes(request.source))
     hollow = request.hollow or hole_count > 0
+    slicer_orientation, chosen = resolve_orientation(request.source, request.orientation, request.keep_clear)
 
     with tempfile.TemporaryDirectory(prefix=".vatpilot.", dir=request.output.parent) as directory:
         work = Path(directory)
         command = [slicer(), *request.profiles.arguments(), "--sl1", str(work / "part.sl1")]
         command += ["--stl", str(work / "part"), "--report", str(work / "slicer.json")]
-        command += ["--orient", request.orientation]
+        command += ["--orient", slicer_orientation]
         if hollow:
             command.append("--hollow")
         for zone in request.medium_tips:
             command += ["--medium-tips", zone]
+        for zone in request.keep_clear:
+            command += ["--keep-clear", zone]
         run([*command, str(request.source)])
         slicer_report = json.loads((work / "slicer.json").read_text())
 
@@ -99,6 +127,7 @@ def slice_part(request: SliceRequest) -> dict:
             "bottom_exposure_s": float(properties["BottomExposureTime"]),
         },
         "slicer": slicer_report,
+        "orientation": chosen,
         "issues": [issue for issue in found if issue["kind"] in REPORTED_KINDS],
         "resin_traps": sum(1 for issue in found if issue["kind"] == "resin_trap"),
         "stl_versus_layers": agreement,
@@ -115,8 +144,11 @@ def summary(report: dict) -> str:
         f"{printed['layers']} layers, {printed['height_mm']:g} mm, {printed['resin_ml']:g} ml, {printed['print_time']}",
         f"support points: {points['final']} ({points['placed_by_prusaslicer']} placed, "
         f"{points['removed_from_cavities']} removed from cavities, {points['added_under_islands']} added under "
-        f"islands, {points['medium_tips']} medium tips)",
+        f"islands, {points['removed_from_keep_clear_zones']} removed from keep-clear zones, "
+        f"{points['medium_tips']} medium tips)",
     ]
+    for point in points["kept_in_keep_clear_zones"]:
+        lines.append(f"support point kept in a keep-clear zone at {point} (object frame): it holds an island")
     for point in report["slicer"]["abandoned_points"]:
         lines.append(f"abandoned support point at {point['print_frame']} (print frame)")
     for region in report["stl_versus_layers"]["missing_from_layers"]:

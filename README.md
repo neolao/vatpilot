@@ -27,7 +27,10 @@ vatpilot stands on two existing tools:
 ## Use
 
 ```
-vatpilot slice part.stl out/part.goo                      # solid part, one pass
+vatpilot zones part.stl out/zones.png --keep-clear 0,-3,2,11 --medium-tips 0,14,5,9   # check the zones first
+vatpilot slice part.stl out/part.goo --orient clear --keep-clear 0,-3,2,11 --medium-tips 0,14,5,9
+
+vatpilot slice part.stl out/part.goo                      # solid part, one pass, default orientation
 
 vatpilot prepare part.stl out/part.3mf --hollow           # hollowed part: orient and simplify first
 vatpilot holes map out/part.3mf out/underside.png         # look at the underside, choose x,y
@@ -35,9 +38,16 @@ vatpilot holes drill out/part.3mf out/drilled.3mf --length 9 --at=-4.5,4.9 --at=
 vatpilot slice out/drilled.3mf out/part.goo               # hollows, drills, supports, slices
 ```
 
-`slice` options: `--medium-tips x,y,z,radius` (repeatable) puts Ø0.8 mm tips instead of the profile ones in a sphere
-of the object frame (the frame of `holes map`); `--orient supports|quality|height|none` for a `.stl`; `--hollow` for
-a part without drain holes. Every command takes `--printer`, `--supports`, `--resin`: a profile name from
+Zones are spheres `x,y,z,radius` of the object frame (the part centred on its bounding box, the frame of
+`holes map`), repeatable:
+- `--keep-clear`: faces that must bear no support mark (a face, the eyes). `--orient clear` turns up the direction
+  that leaves the least downward area in these zones, then in all; `slice` removes any support point left there,
+  unless it holds an island;
+- `--medium-tips`: Ø0.8 mm tips instead of the profile ones, where suction pulls hardest.
+
+`vatpilot zones` draws the part with its zones from six sides (red: keep clear, blue: medium tips), to check them
+before slicing. Other `slice` options: `--orient supports|quality|height|none|up:x,y,z` for a `.stl` (`up:x,y,z`: this
+direction of the object frame faces the film); `--hollow` for a part without drain holes. Every command takes `--printer`, `--supports`, `--resin`: a profile name from
 `profiles/`, or the path of a `.ini` file.
 
 Next to `out/part.goo`, `slice` writes:
@@ -51,7 +61,8 @@ Next to `out/part.goo`, `slice` writes:
 | Key | Content |
 |---|---|
 | `print` | layers, height, resin (ml), print time, bottom layers, exposures |
-| `slicer.support_points` | points placed by PrusaSlicer, removed from cavities, added under islands, medium tips |
+| `orientation` | the orientation requested; for `clear`, the up direction chosen and the downward areas (mm²) |
+| `slicer.support_points` | points placed by PrusaSlicer, removed from cavities and from keep-clear zones, added under islands, medium tips; points kept in a keep-clear zone because they hold an island |
 | `slicer.abandoned_points` | support points PrusaSlicer could not connect: the part starts in mid-air there |
 | `slicer.warnings` | PrusaSlicer warnings (drilling failed...) |
 | `issues` | UVtools islands, suction cups and overhangs, located in mm (layers, z, centre, size) |

@@ -12,10 +12,14 @@
 // A solid part takes one pass: vatpilot-slicer --profile ... --sl1 ... --stl ... <part.stl>
 // Writes <out.sl1>, <prefix>.stl (part, supports and pad), <prefix>-part.stl and <prefix>-supports.stl.
 // A part read from a .3mf keeps its orientation: --orient only applies to a .stl.
+// --orient quality|supports|height runs a method of the GUI; --orient up:x,y,z turns the direction x,y,z of the
+// object frame towards the film (up), for a part whose visible faces must stay free of supports.
 //
 // Between the placement of the support points and the building of the supports, the points are corrected:
 // - removed when they lie in the cavity of a hollowed part (PrusaSlicer hangs pillars there);
 // - added under every island of the part left without a point;
+// - removed from the --keep-clear x,y,z,radius zones (faces that must not bear a support mark), unless the point
+//   holds an island: the report then lists it;
 // - given a medium tip in the --medium-tips x,y,z,radius zones (mm, in the object frame centred on its bounding
 //   box), light elsewhere.
 // These corrections and the libslic3r patches are explained in docs/prusaslicer-fixes.md.
@@ -40,6 +44,7 @@
 #include "libslic3r/ClipperUtils.hpp"
 #include "libslic3r/Config.hpp"
 #include "libslic3r/FileReader.hpp"
+#include "libslic3r/Geometry.hpp"
 #include "libslic3r/Format/3mf.hpp"
 #include "libslic3r/Format/STL.hpp"
 #include "libslic3r/MinAreaBoundingBox.hpp"
@@ -101,6 +106,8 @@ struct Arguments
     std::string report;
     std::string part;
     std::vector<Zone> medium_zones;
+    std::vector<Zone> clear_zones;
+    Vec3d up = Vec3d::Zero(); // set by --orient up:x,y,z
 };
 
 [[noreturn]] void fail(const std::string &message)
@@ -121,6 +128,21 @@ Zone read_zone(const std::string &text)
     return {Vec3d(values[0], values[1], values[2]), values[3]};
 }
 
+Vec3d read_direction(const std::string &text)
+{
+    std::vector<double> values;
+    std::stringstream stream(text);
+    std::string value;
+    while (std::getline(stream, value, ','))
+        values.push_back(std::stod(value));
+    if (values.size() != 3)
+        fail("direction expected as up:x,y,z: " + text);
+    const Vec3d direction(values[0], values[1], values[2]);
+    if (direction.norm() < 1e-6)
+        fail("the up direction cannot be zero: " + text);
+    return direction.normalized();
+}
+
 Arguments read_arguments(int argc, char **argv)
 {
     Arguments arguments;
@@ -139,6 +161,8 @@ Arguments read_arguments(int argc, char **argv)
             arguments.profiles.emplace_back(argv[++i]);
         } else if (option == "--medium-tips" && has_value) {
             arguments.medium_zones.push_back(read_zone(argv[++i]));
+        } else if (option == "--keep-clear" && has_value) {
+            arguments.clear_zones.push_back(read_zone(argv[++i]));
         } else if (option == "--sl1" && has_value) {
             arguments.sl1 = argv[++i];
         } else if (option == "--stl" && has_value) {
@@ -155,10 +179,13 @@ Arguments read_arguments(int argc, char **argv)
     const bool prepares = !arguments.project.empty();
     if (arguments.part.empty() || arguments.profiles.empty() || slices == prepares)
         fail("usage: vatpilot-slicer --profile <a.ini> [--profile <b.ini>...] [--orient "
-             "quality|supports|height|none] [--hollow] [--no-simplify] [--medium-tips x,y,z,radius...] "
+             "quality|supports|height|none|up:x,y,z] [--hollow] [--no-simplify] [--medium-tips x,y,z,radius...] "
+             "[--keep-clear x,y,z,radius...] "
              "(--project <project.3mf> | --sl1 <out.sl1> --stl <prefix> [--report <report.json>]) "
              "<part.stl|project.3mf>");
-    if (arguments.orientation != "none" && ORIENTERS.count(arguments.orientation) == 0)
+    if (arguments.orientation.rfind("up:", 0) == 0)
+        arguments.up = read_direction(arguments.orientation.substr(3));
+    else if (arguments.orientation != "none" && ORIENTERS.count(arguments.orientation) == 0)
         fail("unknown orientation: " + arguments.orientation);
     return arguments;
 }
@@ -215,15 +242,27 @@ json simplify(ModelObject &object)
     return counts;
 }
 
-// Like RotoptimizeJob::finalize: the rotation found, then a turn around Z for a minimal landscape footprint, then
-// the part laid back on the bed.
-void orient(ModelObject &object, Orienter orienter, const DynamicPrintConfig &config)
+// The rotation (Euler angles, as ModelInstance takes them) found by a method of the GUI.
+Vec3d found_rotation(const ModelObject &object, Orienter orienter, const DynamicPrintConfig &config)
 {
     const sla::RotOptimizeParams params = sla::RotOptimizeParams{}.accuracy(ORIENTATION_ACCURACY).print_config(&config);
     const Vec2d rotation = orienter(object, params);
+    return {rotation.x(), rotation.y(), 0.};
+}
 
+// The rotation that turns the direction up of the object frame towards +Z.
+Vec3d rotation_towards_up(const Vec3d &up)
+{
+    const Eigen::Matrix3d matrix = Eigen::Quaterniond::FromTwoVectors(up, Vec3d::UnitZ()).toRotationMatrix();
+    return Geometry::extract_rotation(matrix);
+}
+
+// Like RotoptimizeJob::finalize: the rotation, then a turn around Z for a minimal landscape footprint, then the part
+// laid back on the bed.
+void orient(ModelObject &object, const Vec3d &rotation)
+{
     for (ModelInstance *instance : object.instances) {
-        instance->set_rotation({rotation.x(), rotation.y(), 0.});
+        instance->set_rotation(rotation);
         const Polygon hull = object.convex_hull_2d(instance->get_transformation().get_matrix());
         if (hull.empty())
             continue;
@@ -290,6 +329,8 @@ struct PointCounts
     size_t removed_in_cavities = 0;
     size_t added_under_islands = 0;
     size_t medium_tips = 0;
+    size_t removed_from_clear_zones = 0;
+    json kept_in_clear_zones = json::array();
 };
 
 bool in_a_zone(const Vec3d &position, const std::vector<Zone> &zones)
@@ -308,10 +349,15 @@ json to_json(const Vec3d &v)
 
 // Points placed by PrusaSlicer, corrected (see the header), in the frame of the print.
 sla::SupportPoints correct_points(const SLAPrintObject &sliced, const ModelObject &object,
-                                  const DynamicPrintConfig &config, const std::vector<Zone> &zones,
-                                  PointCounts &counts)
+                                  const DynamicPrintConfig &config, const std::vector<Zone> &medium_zones,
+                                  const std::vector<Zone> &clear_zones, PointCounts &counts)
 {
     const Transform3d &to_print = sliced.trafo();
+    const Transform3d to_object = to_print.inverse();
+    const Vec3d object_centre = object.raw_mesh_bounding_box().center();
+    const auto in_object = [&](const sla::SupportPoint &point) {
+        return Vec3d(to_object * point.pos.cast<double>() - object_centre);
+    };
     TriangleMesh outside = object.raw_mesh();
     outside.transform(to_print);
     const AABBMesh outer_surface(outside);
@@ -322,6 +368,10 @@ sla::SupportPoints correct_points(const SLAPrintObject &sliced, const ModelObjec
     for (const sla::SupportPoint &point : placed) {
         if (outer_surface.squared_distance(point.pos.cast<double>()) > CAVITY_DEPTH * CAVITY_DEPTH) {
             ++counts.removed_in_cavities;
+            continue;
+        }
+        if (!point.is_island() && in_a_zone(in_object(point), clear_zones)) {
+            ++counts.removed_from_clear_zones;
             continue;
         }
         points.push_back(point);
@@ -361,10 +411,13 @@ sla::SupportPoints correct_points(const SLAPrintObject &sliced, const ModelObjec
         }
     }
 
-    const Transform3d to_object = to_print.inverse();
-    const Vec3d object_centre = object.raw_mesh_bounding_box().center();
+    // A point left in a keep-clear zone holds an island: removing it would start the part in mid-air.
+    for (const sla::SupportPoint &point : points)
+        if (in_a_zone(in_object(point), clear_zones))
+            counts.kept_in_clear_zones.push_back(to_json(in_object(point)));
+
     for (sla::SupportPoint &point : points) {
-        if (!in_a_zone(to_object * point.pos.cast<double>() - object_centre, zones))
+        if (!in_a_zone(in_object(point), medium_zones))
             continue;
         point.head_front_radius = MEDIUM_TIP_DIAMETER / 2;
         ++counts.medium_tips;
@@ -419,7 +472,10 @@ int main(int argc, char **argv)
         report["simplification"] = simplify(object);
     if (!from_project && arguments.orientation != "none") {
         std::cout << "Orientation (" << arguments.orientation << ")..." << std::endl;
-        orient(object, ORIENTERS.at(arguments.orientation), config);
+        if (arguments.up.isZero())
+            orient(object, found_rotation(object, ORIENTERS.at(arguments.orientation), config));
+        else
+            orient(object, rotation_towards_up(arguments.up));
     }
     model.center_instances_around_point(bed_centre(config));
 
@@ -451,10 +507,15 @@ int main(int argc, char **argv)
     if (sliced == nullptr)
         fail("the part was not sliced");
     PointCounts counts;
-    const sla::SupportPoints points = correct_points(*sliced, object, config, arguments.medium_zones, counts);
+    const sla::SupportPoints points = correct_points(*sliced, object, config, arguments.medium_zones,
+                                                      arguments.clear_zones, counts);
     std::cout << "Support points: " << counts.placed << " placed by PrusaSlicer, " << counts.removed_in_cavities
-              << " removed from cavities, " << counts.added_under_islands << " added under islands, "
-              << counts.medium_tips << " with a medium tip" << std::endl;
+              << " removed from cavities, " << counts.removed_from_clear_zones << " removed from keep-clear zones, "
+              << counts.added_under_islands << " added under islands, " << counts.medium_tips << " with a medium tip"
+              << std::endl;
+    for (const json &point : counts.kept_in_clear_zones)
+        std::cerr << "Warning: support point kept in a keep-clear zone, object frame " << point
+                  << ": it holds an island" << std::endl;
     const Transform3f to_object = sliced->trafo().inverse().cast<float>();
     object.sla_support_points.clear();
     for (sla::SupportPoint point : points) {
@@ -494,6 +555,8 @@ int main(int argc, char **argv)
                                     {"removed_from_cavities", counts.removed_in_cavities},
                                     {"added_under_islands", counts.added_under_islands},
                                     {"medium_tips", counts.medium_tips},
+                                    {"removed_from_keep_clear_zones", counts.removed_from_clear_zones},
+                                    {"kept_in_keep_clear_zones", counts.kept_in_clear_zones},
                                     {"final", points.size()}};
         report["abandoned_points"] = abandoned;
         report["warnings"] = warnings;

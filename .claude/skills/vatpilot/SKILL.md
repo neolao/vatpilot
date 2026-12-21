@@ -8,17 +8,45 @@ description: Prepares a part for a resin (MSLA) printer with vatpilot — orient
 Work in the vatpilot repository (`uv run vatpilot ...`), or wherever `vatpilot` is installed. Write outputs to a
 scratch folder, then copy what the user asked for where they want it.
 
+## Zones first: ask the user, show them, then slice
+
+Before any support is generated, ask the user two things, and settle them on a picture:
+- **faces to keep clear of supports**: a support leaves a mark where it touches, so faces people look at (a face,
+  the eyes) get none. These become `--keep-clear x,y,z,radius` zones;
+- **where to put medium tips** (see "Stronger tips" below): `--medium-tips x,y,z,radius` zones.
+
+Zones are spheres in the object frame (the part centred on its bounding box). Find their place from the geometry
+(a sphere fitted to a head, the bumps of the eyes), then draw them:
+
+```
+vatpilot zones <part.stl|project.3mf> <out>/zones.png --keep-clear x,y,z,r ... --medium-tips x,y,z,r ...
+```
+
+Red spheres are kept clear, blue ones get medium tips, from six sides. Send the picture and wait for the user to
+confirm before slicing. To follow a curved face, centre the sphere inside the part (on a head: a few mm behind the
+face, radius a little larger than the head's) rather than on the surface, so it does not reach the arms or objects
+in front of it.
+
+With keep-clear zones, orient with `--orient clear`: the up direction that leaves the least downward area in the
+zones, then in all (`orientation` in the report). Pass the same `--keep-clear` zones to `slice`: a support point
+PrusaSlicer still puts there is removed, unless it holds an island (`kept_in_keep_clear_zones` in the report).
+`--orient up:x,y,z` sets the up direction by hand.
+
+A hollowed part has its drain holes underneath. If the zone to keep clear looks the same way as the underside (a
+face looking down at the feet), turning it up puts the holes towards the film and the cavity becomes a large
+suction cup: prefer a solid part, and say so to the user.
+
 ## Solid part
 
 ```
-vatpilot slice <part.stl> <out>/<name>.goo
+vatpilot slice <part.stl> <out>/<name>.goo [--orient clear --keep-clear ...] [--medium-tips ...]
 ```
 
 ## Hollowed part
 
 Less resin and less suction on the film, but the cavity needs drain holes.
 
-1. `vatpilot prepare <part.stl> <out>/<name>.3mf --hollow`
+1. `vatpilot prepare <part.stl> <out>/<name>.3mf --hollow [--orient clear --keep-clear ...]`
 2. `vatpilot holes map <out>/<name>.3mf <out>/underside.png` and look at the picture: the underside of the part seen
    from above, coloured by height. Choose where to drill **with the user**: holes show on the finished part, so
    they go where nobody looks (under the feet of a figurine, under a base). Never add a hole the user did not accept,
@@ -33,8 +61,8 @@ Less resin and less suction on the film, but the cavity needs drain holes.
 ## Stronger tips where suction pulls hardest
 
 Light tips everywhere, medium tips (`--medium-tips x,y,z,radius`, repeatable, object frame) on the large surfaces
-facing the film that peel at every layer: the back of a head, a seat. Show the zones on a picture to the user before
-slicing.
+facing the film that peel at every layer: the back of a head, a seat, the bottom of an object held by thin parts.
+Draw them with `vatpilot zones` and have the user confirm before slicing.
 
 ## Checking the report
 
@@ -66,7 +94,8 @@ and every point of the report that needs their eyes. Do not describe defects the
   and the hole lands beside its target: always read them on `holes map`.
 - **Memory**: without simplification, a figurine of 1.5 million triangles, hollowed, runs out of memory. Keep the
   default simplification (10 µm, under the pixel) unless the part is already light.
-- **Orientation**: the default criterion (`supports`, the fewest supports) can put supports on a visible face. If the
-  user objects, try `--orient quality`.
+- **Orientation**: the default criterion (`supports`, the fewest supports) can put supports on a visible face. Do
+  not answer with `--orient quality`: on a figurine (2026-12-21) it laid the head down and covered the face with
+  supports. Keep the face clear with zones (`--orient clear`) instead.
 - **Unexplained island**: compare the STL and the layers at that place before blaming the support placement; the
   report does it every tenth layer (`stl_versus_layers`).

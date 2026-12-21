@@ -1,10 +1,15 @@
 """vatpilot: resin print preparation, made to be driven by an agent.
 
-  vatpilot prepare <part.stl> <project.3mf> [--hollow] [--orient supports|quality|height|none]
+  vatpilot zones <part.stl|project.3mf> <picture.png> [--keep-clear x,y,z,radius ...] [--medium-tips ...]
+  vatpilot prepare <part.stl> <project.3mf> [--hollow] [--orient ORIENTATION] [--keep-clear x,y,z,radius ...]
   vatpilot holes map <project.3mf> <map.png>
   vatpilot holes drill <project.3mf> <drilled.3mf> --length <mm> --at x,y [--at x,y ...]
-  vatpilot slice <part.stl|project.3mf> <output.goo|output.ctb> [--hollow] [--orient ...]
-                 [--medium-tips x,y,z,radius ...]
+  vatpilot slice <part.stl|project.3mf> <output.goo|output.ctb> [--hollow] [--orient ORIENTATION]
+                 [--medium-tips x,y,z,radius ...] [--keep-clear x,y,z,radius ...]
+
+ORIENTATION: supports (fewest supports, default), quality, height, none, clear (keeps the --keep-clear zones free
+of supports) or up:x,y,z (this direction of the object frame faces the film). Zones are in the object frame: the
+part centred on its bounding box, as `vatpilot zones` and `vatpilot holes map` draw it.
 
 Every command accepts --printer, --supports and --resin (a name in profiles/, or a .ini file).
 `slice` writes next to its output the STL of the part with its supports, a contact sheet of the supports, the
@@ -16,7 +21,7 @@ import json
 import sys
 from pathlib import Path
 
-from vatpilot import holes, slicing
+from vatpilot import holes, pictures, slicing
 from vatpilot.tools import Profiles, ToolError
 
 
@@ -34,6 +39,40 @@ def _zone(text: str) -> str:
     return text
 
 
+ORIENTATIONS = ("supports", "quality", "height", "none", "clear")
+
+
+def _orientation(text: str) -> str:
+    if text in ORIENTATIONS:
+        return text
+    values = text.removeprefix("up:").split(",")
+    if not text.startswith("up:") or len(values) != 3:
+        raise argparse.ArgumentTypeError(f"expected one of {', '.join(ORIENTATIONS)} or up:x,y,z: {text}")
+    if all(float(value) == 0 for value in values):
+        raise argparse.ArgumentTypeError(f"the up direction cannot be zero: {text}")
+    return text
+
+
+def _zones(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--keep-clear",
+        type=_zone,
+        action="append",
+        default=[],
+        help="x,y,z,radius in the object frame: no support there (a point holding an island is kept and reported)",
+    )
+
+
+def _medium_tips(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--medium-tips",
+        type=_zone,
+        action="append",
+        default=[],
+        help="x,y,z,radius in the object frame: Ø0.8 tips instead of the profile ones",
+    )
+
+
 def _parser() -> argparse.ArgumentParser:
     defaults = Profiles()
     common = argparse.ArgumentParser(add_help=False)
@@ -41,14 +80,26 @@ def _parser() -> argparse.ArgumentParser:
     common.add_argument("--supports", default=defaults.supports, help="name in profiles/supports, or a .ini file")
     common.add_argument("--resin", default=defaults.resin, help="name in profiles/resin, or a .ini file")
 
-    parser = argparse.ArgumentParser(prog="vatpilot", description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(
+        prog="vatpilot",
+        description=__doc__.split("\n")[0],
+        epilog=__doc__.split("\n\n", 2)[2],
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     commands = parser.add_subparsers(dest="command", required=True)
 
     prepare = commands.add_parser("prepare", parents=[common], help="simplify, orient, write a project")
     prepare.add_argument("part", type=Path)
     prepare.add_argument("project", type=Path)
     prepare.add_argument("--hollow", action="store_true", help="the part will be hollowed: add drain holes next")
-    prepare.add_argument("--orient", default="supports", choices=["supports", "quality", "height", "none"])
+    prepare.add_argument("--orient", default="supports", type=_orientation, help="see ORIENTATION above")
+    _zones(prepare)
+
+    zones = commands.add_parser("zones", help="draw the part with its zones, to check them before slicing")
+    zones.add_argument("part", type=Path, help="a .stl, or a .3mf from prepare")
+    zones.add_argument("picture", type=Path)
+    _zones(zones)
+    _medium_tips(zones)
 
     hole = commands.add_parser("holes", help="drain holes of a hollowed part")
     hole_commands = hole.add_subparsers(dest="holes_command", required=True)
@@ -74,16 +125,11 @@ def _parser() -> argparse.ArgumentParser:
     slice_.add_argument(
         "--orient",
         default="supports",
-        choices=["supports", "quality", "height", "none"],
-        help="orientation of a .stl (a .3mf keeps the orientation of its project)",
+        type=_orientation,
+        help="orientation of a .stl, see ORIENTATION above (a .3mf keeps the orientation of its project)",
     )
-    slice_.add_argument(
-        "--medium-tips",
-        type=_zone,
-        action="append",
-        default=[],
-        help="x,y,z,radius in the object frame: Ø0.8 tips instead of the profile ones",
-    )
+    _medium_tips(slice_)
+    _zones(slice_)
     return parser
 
 
@@ -99,8 +145,13 @@ def _run(arguments: argparse.Namespace) -> None:
             _profiles(arguments),
             arguments.hollow,
             arguments.orient,
+            arguments.keep_clear,
         )
         print(f"project: {arguments.project}")
+        return
+    if arguments.command == "zones":
+        pictures.draw_zones(arguments.part, arguments.picture, arguments.keep_clear, arguments.medium_tips)
+        print(f"zones: {arguments.picture}")
         return
     if arguments.command == "holes" and arguments.holes_command == "map":
         holes.draw_map(arguments.project, arguments.map)
@@ -116,6 +167,7 @@ def _run(arguments: argparse.Namespace) -> None:
         profiles=_profiles(arguments),
         hollow=arguments.hollow,
         medium_tips=arguments.medium_tips,
+        keep_clear=arguments.keep_clear,
         orientation=arguments.orient,
     )
     print(slicing.summary(slicing.slice_part(request)))

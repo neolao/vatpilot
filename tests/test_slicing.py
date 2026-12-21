@@ -68,3 +68,23 @@ def test_a_hollowed_part_is_drilled_and_its_holes_drawn(tmp_path):
     assert report["slicer"]["drain_holes"] == 1
     assert report["slicer"]["warnings"] == []
     assert Path(report["files"]["hole_sections"]).stat().st_size > 0
+
+
+def test_keep_clear_zones_lose_their_support_points_but_islands_keep_theirs(tmp_path):
+    # The whole mushroom in the zone: the points under the cap go; those under the slab hold the first layer, an
+    # island, and stay (checked on 2026-12-21: 10 removed, 29 kept).
+    report = tmp_path / "slicer.json"
+
+    tools.run(
+        [tools.slicer(), *tools.Profiles().arguments(), "--orient", "none", "--keep-clear", "0,0,0,30"]
+        + ["--sl1", str(tmp_path / "m.sl1"), "--stl", str(tmp_path / "m"), "--report", str(report)]
+        + [str(FIXTURES / "mushroom.stl")],
+        quiet=True,
+    )
+
+    points = json.loads(report.read_text())["support_points"]
+    assert points["removed_from_keep_clear_zones"] > 0
+    kept = points["kept_in_keep_clear_zones"]
+    assert kept
+    slab_bottom = min(point[2] for point in kept)
+    assert all(point[2] == pytest.approx(slab_bottom, abs=0.05) for point in kept)
